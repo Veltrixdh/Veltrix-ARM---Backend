@@ -1,0 +1,2 @@
+CREATE INDEX "leads_org_email_idx" ON "leads" USING btree ("organization_id",lower("email"));--> statement-breakpoint
+CREATE INDEX "leads_org_company_idx" ON "leads" USING btree ("organization_id",lower("company"));
