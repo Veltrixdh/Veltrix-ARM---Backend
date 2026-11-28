@@ -9,7 +9,7 @@ const booleanFlag = z.enum(["true", "false", "1", "0"]).transform((value) => val
 
 const envSchema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
-  API_PORT: z.coerce.number().int().positive().default(4000),
+  API_PORT: z.coerce.number().int().positive().default(process.env.PORT ? Number(process.env.PORT) : 4000),
   API_ORIGIN: z.string().url().default("http://localhost:5173"),
   DATABASE_URL: z.string().min(1).default("postgresql://veltrix:veltrix@localhost:5432/veltrix"),
   /** Solo activar si la API está detrás de un proxy propio (Nginx, Caddy, balanceador) que fija X-Forwarded-For. */
@@ -88,7 +88,7 @@ const envSchema = z.object({
   /** Row Level Security como segunda barrera entre organizaciones (requiere el rol veltrix_rls de la migración 0009). */
   DB_RLS: booleanFlag.default(true),
   /** TLS hacia PostgreSQL: disable (red privada de Docker), require (cifrado) o verify-full (cifrado y certificado validado). */
-  DB_SSL: z.enum(["disable", "require", "verify-full"]).default("disable"),
+  DB_SSL: z.enum(["disable", "require", "verify-full"]).default(process.env.NODE_ENV === "production" ? "require" : "disable"),
   /** Certificado de la autoridad del proveedor (archivo PEM) para DB_SSL=verify-full, si no es una autoridad pública. */
   DB_SSL_CA: z.string().optional(),
   /** Días que se conserva una cuenta registrada que nunca confirmó su correo. */
