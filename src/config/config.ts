@@ -87,6 +87,8 @@ const envSchema = z.object({
   ORG_DELETION_GRACE_DAYS: z.coerce.number().int().min(1).max(90).default(30),
   /** Row Level Security como segunda barrera entre organizaciones (requiere el rol veltrix_rls de la migración 0009). */
   DB_RLS: booleanFlag.default(true),
+  /** Aplicar migraciones al iniciar el servidor (activado por defecto). */
+  DB_MIGRATE: booleanFlag.default(true),
   /** TLS hacia PostgreSQL: disable (red privada de Docker), require (cifrado) o verify-full (cifrado y certificado validado). */
   DB_SSL: z.enum(["disable", "require", "verify-full"]).default(process.env.NODE_ENV === "production" ? "require" : "disable"),
   /** Certificado de la autoridad del proveedor (archivo PEM) para DB_SSL=verify-full, si no es una autoridad pública. */

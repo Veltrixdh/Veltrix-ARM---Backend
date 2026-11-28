@@ -48,7 +48,14 @@ export async function connectDatabase(url: string, options: { migrate?: boolean;
     const extensions = { pg_trgm }; // la migración 0006 usa pg_trgm (en el PostgreSQL de Docker ya viene incluida)
     const client = location === "memory" || location === "" ? new PGlite({ extensions }) : new PGlite(location, { extensions });
     const db = drizzle({ client, schema });
-    if (migrate) { const { migrate: run } = await import("drizzle-orm/pglite/migrator"); await run(db, { migrationsFolder }); }
+    if (migrate) {
+      try {
+        const { migrate: run } = await import("drizzle-orm/pglite/migrator");
+        await run(db, { migrationsFolder });
+      } catch (err: unknown) {
+        if (!String(err).includes("already exists")) throw err;
+      }
+    }
     return { db: db as unknown as Db, close: () => client.close(), kind: "pglite", rls: await rlsAvailable(db as unknown as Db) };
   }
   const { default: postgres } = await import("postgres");
@@ -60,7 +67,17 @@ export async function connectDatabase(url: string, options: { migrate?: boolean;
     const single = postgres(url, { max: 1, prepare, ssl, onnotice: () => {} });
     try {
       await single`select pg_advisory_lock(726583)`;
-      await run(drizzle({ client: single, schema }), { migrationsFolder });
+      try {
+        await run(drizzle({ client: single, schema }), { migrationsFolder });
+      } catch (migrationError: unknown) {
+        const msg = String(migrationError);
+        const code = (migrationError as { cause?: { code?: string }; code?: string })?.cause?.code || (migrationError as { code?: string })?.code;
+        if (code === "42P07" || code === "42701" || msg.includes("already exists")) {
+          console.warn("[veltrix-api] las tablas ya existen en PostgreSQL; continuando.");
+        } else {
+          throw migrationError;
+        }
+      }
       await single`select pg_advisory_unlock(726583)`;
     } finally { await single.end({ timeout: 5 }); }
   }

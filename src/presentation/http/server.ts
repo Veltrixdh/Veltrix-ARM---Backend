@@ -62,7 +62,7 @@ export async function requestHandler(request: IncomingMessage, response: ServerR
 export const isPrivateHost = (host: string) => !host.includes(".") || /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host) || host === "::1";
 
 export async function startServer() {
-  const database: Database = await connectDatabase(config.DATABASE_URL, { poolMax: config.DB_POOL_MAX, prepare: config.DB_PREPARE, ssl: config.DB_SSL, sslCa: config.DB_SSL_CA });
+  const database: Database = await connectDatabase(config.DATABASE_URL, { migrate: config.DB_MIGRATE, poolMax: config.DB_POOL_MAX, prepare: config.DB_PREPARE, ssl: config.DB_SSL, sslCa: config.DB_SSL_CA });
   const dbHost = (() => { try { return new URL(config.DATABASE_URL).hostname; } catch { return ""; } })();
   if (config.isProduction && config.DB_SSL === "disable" && database.kind === "postgres" && !isPrivateHost(dbHost)) {
     log("warn", "la conexión a PostgreSQL no usa TLS y la base no está en la red privada de Docker: define DB_SSL=verify-full", { host: dbHost });
