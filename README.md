@@ -1,38 +1,36 @@
-# Veltrix Suite - Backend API
+# Veltrix Suite - Backend (Spring Boot 3 + Spring Security 6)
 
-API modular empresarial de Veltrix Suite, desarrollada en TypeScript bajo la **Arquitectura Cebolla (Onion Architecture)**.
+Backend oficial de **Veltrix Suite**, desarrollado en **Java 21** con **Spring Boot 3.3.5**, **Spring Security 6**, **JPA/Hibernate** y soporte para **PostgreSQL / H2 in-memory**.
 
 ## Características
 
-- **Arquitectura Cebolla (Onion Architecture)**:
-  - `src/core/domain/`: Entidades, políticas de seguridad y contratos de negocio.
-  - `src/core/application/`: Casos de uso (Auth, Agentes, CRM, Finanzas, Automatizaciones).
-  - `src/infrastructure/`: Persistencia (Drizzle ORM con PostgreSQL / Supabase), Redis caché, Mailer, Anthropic LLM y rate limiting.
-  - `src/presentation/`: Servidor HTTP nativo, router centralizado y controladores.
-- **Autenticación completa**: Sesiones HttpOnly, 2FA/MFA (TOTP), contraseñas seguras y **Google OAuth 2.0**.
-- **Base de Datos**: PostgreSQL en Supabase con migraciones automáticas (`drizzle/`).
-- **Agentes IA y Automatizaciones**: Orquestación y ejecución de herramientas con IA.
+- **Spring Security 6**: Filtros de autenticación JWT (`JwtAuthenticationFilter`), BCrypt Password Encoder, control de sesiones stateless y protección RBAC.
+- **Módulos y Controladores REST**:
+  - `AuthController`: Registro con validaciones avanzadas, Login con JWT, Google OAuth, MFA, perfil `/me` y cierre de sesión.
+  - `DashboardController`: Métricas institucionales, flujo de caja, resumen de operaciones e IA.
+  - `FinanceController`: Tesorería, ingresos, egresos y balances.
+  - `CrmController`: Leads, prospectos y pipeline de oportunidades.
+  - `ProjectController`: Gestión de proyectos y asignaciones.
+  - `AgentController`: Estado y orquestación de agentes autónomos.
+  - `KnowledgeMeetingController`: Base de conocimiento vectorial y reuniones.
+  - `SecurityAuditController`: Logs de auditoría, trazabilidad y sesiones activas.
+  - `RutaController`: Mapa de rutas elegantes para el frontend.
+  - `HealthController`: Monitoreo de estado del sistema.
+- **Base de Datos**: PostgreSQL para producción, con H2 en memoria automático para desarrollo inmediato (`/h2-console`).
 
 ## Requisitos
 
-- Node.js 20+
-- npm 10+
-- PostgreSQL (Supabase o local)
+- **Java**: 21 LTS
+- **Maven**: 3.9+
 
-## Inicio Rápido
+## Compilación y Ejecución
 
 ```bash
-cp .env.example .env
-npm install
-npm run dev
+# Compilar
+mvn clean package -DskipTests
+
+# Ejecutar
+mvn spring-boot:run
 ```
 
-## Scripts Disponibles
-
-- `npm run dev`: Inicia el servidor de desarrollo en `http://localhost:4000` con recarga en caliente (`tsx watch`).
-- `npm run build`: Compila TypeScript a `dist/`.
-- `npm run start`: Ejecuta la versión compilada en producción (`dist/server.js`).
-- `npm test`: Ejecuta la suite de 112 pruebas unitarias y de integración (`vitest`).
-- `npm run typecheck`: Comprueba los tipos de TypeScript sin emitir archivos.
-- `npm run db:push`: Sincroniza el esquema con PostgreSQL/Supabase.
-- `npm run db:generate`: Genera nuevas migraciones SQL en `drizzle/`.
+El servidor iniciará por defecto en `http://localhost:4000`.

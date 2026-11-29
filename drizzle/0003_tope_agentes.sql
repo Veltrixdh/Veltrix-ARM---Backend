@@ -1,1 +1,0 @@
-CREATE INDEX "agent_runs_org_started_idx" ON "agent_runs" USING btree ("organization_id","started_at");
