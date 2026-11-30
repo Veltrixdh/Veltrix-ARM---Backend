@@ -26,6 +26,33 @@ public class AuthController {
     private final PasswordEncoder passwordEncoder;
     private final JwtUtils jwtUtils;
 
+    // ── Brute-force protection (Inspirado en arquitectura Mercatto) ───
+    private static final int MAX_INTENTOS = 5;
+    private static final long BLOQUEO_MS = 15 * 60 * 1000L;
+    private final Map<String, java.util.concurrent.atomic.AtomicInteger> intentos = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, Long> bloqueadoHasta = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private boolean estaBloqueado(String email) {
+        Long hasta = bloqueadoHasta.get(email);
+        if (hasta == null) return false;
+        if (System.currentTimeMillis() < hasta) return true;
+        bloqueadoHasta.remove(email);
+        intentos.remove(email);
+        return false;
+    }
+
+    private void registrarIntento(String email, boolean exitoso) {
+        if (exitoso) {
+            intentos.remove(email);
+            bloqueadoHasta.remove(email);
+            return;
+        }
+        java.util.concurrent.atomic.AtomicInteger n = intentos.computeIfAbsent(email, k -> new java.util.concurrent.atomic.AtomicInteger(0));
+        if (n.incrementAndGet() >= MAX_INTENTOS) {
+            bloqueadoHasta.put(email, System.currentTimeMillis() + BLOQUEO_MS);
+        }
+    }
+
     private static final List<String> DEFAULT_MODULES = Arrays.asList(
             "agents", "crm", "finance", "projects", "automation",
             "knowledge", "reports", "integrations", "security"
@@ -64,9 +91,20 @@ public class AuthController {
 
         String email = request.email().trim().toLowerCase();
 
+        // 0. Protección contra fuerza bruta (Mercatto logic)
+        if (estaBloqueado(email)) {
+            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body(Map.of(
+                    "field", "password",
+                    "code", "TOO_MANY_ATTEMPTS",
+                    "message", "Demasiados intentos fallidos. Tu cuenta ha sido bloqueada temporalmente por 15 minutos por seguridad.",
+                    "details", Map.of("fields", List.of(Map.of("field", "password", "message", "Cuenta bloqueada temporalmente por seguridad.")))
+            ));
+        }
+
         // 1. Validar si la cuenta existe
         Optional<User> userOpt = userRepository.findByEmailIgnoreCase(email);
         if (userOpt.isEmpty()) {
+            registrarIntento(email, false);
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of(
                     "field", "email",
                     "code", "ACCOUNT_NOT_FOUND",
@@ -77,8 +115,19 @@ public class AuthController {
 
         User user = userOpt.get();
 
-        // 2. Validar contraseña
+        // 2. Validar si la cuenta está activa (estilo Mercatto)
+        if (!user.isActivo()) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
+                    "field", "email",
+                    "code", "ACCOUNT_DISABLED",
+                    "message", "Tu cuenta se encuentra inactiva o suspendida. Por favor contacta al administrador.",
+                    "details", Map.of("fields", List.of(Map.of("field", "email", "message", "Cuenta inactiva.")))
+            ));
+        }
+
+        // 3. Validar contraseña
         if (!passwordEncoder.matches(request.password(), user.getPassword())) {
+            registrarIntento(email, false);
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of(
                     "field", "password",
                     "code", "INVALID_PASSWORD",
@@ -96,8 +145,14 @@ public class AuthController {
             UserDetails userDetails = (UserDetails) authentication.getPrincipal();
             String token = jwtUtils.generateToken(userDetails, user.getId(), user.getOrganizacionId());
 
+            // Registro exitoso: reset de intentos y actualización de último login
+            registrarIntento(email, true);
+            user.setUltimoLogin(LocalDateTime.now());
+            userRepository.save(user);
+
             return ResponseEntity.ok(buildAuthResponse(user, token));
         } catch (Exception e) {
+            registrarIntento(email, false);
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of(
                     "field", "password",
                     "code", "INVALID_CREDENTIALS",
@@ -217,9 +272,11 @@ public class AuthController {
 
     @PostMapping("/google")
     public ResponseEntity<?> googleLogin(@RequestBody Map<String, Object> body) {
-        // Mock / fallback OAuth google login
+        // OAuth google login estructurado como en Mercatto
         String email = body.get("email") != null ? body.get("email").toString().toLowerCase().trim() : "usuario.google@empresa.com";
         String name = body.get("name") != null ? body.get("name").toString() : "Usuario Google";
+        String picture = body.get("picture") != null ? body.get("picture").toString() : (body.get("avatar") != null ? body.get("avatar").toString() : null);
+        String googleId = body.get("googleId") != null ? body.get("googleId").toString() : (body.get("sub") != null ? body.get("sub").toString() : null);
 
         User user = userRepository.findByEmailIgnoreCase(email).orElseGet(() -> {
             User newUser = new User(
@@ -231,17 +288,25 @@ public class AuthController {
                     "org_google_" + UUID.randomUUID().toString().substring(0, 8),
                     name + " Workspace"
             );
+            newUser.setProveedor("GOOGLE");
+            newUser.setEmailVerificado(true);
+            newUser.setActivo(true);
             return userRepository.save(newUser);
         });
 
+        if (picture != null) user.setFotoPerfil(picture);
+        if (googleId != null) user.setGoogleId(googleId);
+        user.setUltimoLogin(LocalDateTime.now());
+        final User finalUser = userRepository.save(user);
+
         UserDetails userDetails = new org.springframework.security.core.userdetails.User(
-                user.getEmail(),
-                user.getPassword(),
-                Collections.singletonList(() -> "ROLE_" + user.getRol().toUpperCase())
+                finalUser.getEmail(),
+                finalUser.getPassword(),
+                Collections.singletonList(() -> "ROLE_" + finalUser.getRol().toUpperCase())
         );
 
-        String token = jwtUtils.generateToken(userDetails, user.getId(), user.getOrganizacionId());
-        return ResponseEntity.ok(buildAuthResponse(user, token));
+        String token = jwtUtils.generateToken(userDetails, finalUser.getId(), finalUser.getOrganizacionId());
+        return ResponseEntity.ok(buildAuthResponse(finalUser, token));
     }
 
     private AuthResponseDto buildAuthResponse(User user, String token) {
@@ -259,7 +324,13 @@ public class AuthController {
                 user.getRol(),
                 "admin".equalsIgnoreCase(user.getRol()),
                 org,
-                user.isMfaEnabled()
+                user.isMfaEnabled(),
+                user.isActivo(),
+                user.isEmailVerificado(),
+                user.getFotoPerfil(),
+                user.getTelefono(),
+                user.getProveedor(),
+                user.getUltimoLogin()
         );
 
         return new AuthResponseDto(

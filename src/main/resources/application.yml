@@ -5,26 +5,28 @@ spring:
   application:
     name: veltrix-backend
   datasource:
-    url: ${SPRING_DATASOURCE_URL:jdbc:h2:mem:veltrixdb;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE;MODE=PostgreSQL}
-    driver-class-name: ${SPRING_DATASOURCE_DRIVER:org.h2.Driver}
-    username: ${SPRING_DATASOURCE_USERNAME:sa}
-    password: ${SPRING_DATASOURCE_PASSWORD:}
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://aws-0-us-east-2.pooler.supabase.com:5432/postgres?sslmode=require}
+    driver-class-name: ${SPRING_DATASOURCE_DRIVER:org.postgresql.Driver}
+    username: ${SPRING_DATASOURCE_USERNAME:postgres.yepbrjaaslrmozuywyne}
+    password: ${SPRING_DATASOURCE_PASSWORD:Veltrix26.*}
   jpa:
-    database-platform: ${SPRING_JPA_DIALECT:org.hibernate.dialect.H2Dialect}
+    database-platform: ${SPRING_JPA_DIALECT:org.hibernate.dialect.PostgreSQLDialect}
     hibernate:
       ddl-auto: update
     show-sql: false
     properties:
       hibernate:
         format_sql: true
+        jdbc:
+          lob:
+            non_contextual_creation: true
   h2:
     console:
-      enabled: true
-      path: /h2-console
+      enabled: false
 
 jwt:
   secret: ${JWT_SECRET:veltrixSuperSecretKeyForJwtAuthenticationVeltrixCorpSecure2026SecureKey}
   expiration-ms: 86400000 # 24 horas
 
 cors:
-  allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000,http://localhost:4000}
+  allowed-origins: ${CORS_ALLOWED_ORIGINS:https://veltrix-arm-ten.vercel.app,http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000,http://localhost:4000}

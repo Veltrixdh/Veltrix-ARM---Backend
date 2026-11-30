@@ -15,8 +15,18 @@ public class AuthDtos {
             String role,
             boolean platformAdmin,
             OrgDto organization,
-            boolean mfaEnabled
-    ) {}
+            boolean mfaEnabled,
+            boolean active,
+            boolean emailVerified,
+            String avatarUrl,
+            String phone,
+            String provider,
+            java.time.LocalDateTime lastLogin
+    ) {
+        public UserDto(String id, String name, String email, String role, boolean platformAdmin, OrgDto organization, boolean mfaEnabled) {
+            this(id, name, email, role, platformAdmin, organization, mfaEnabled, true, false, null, null, "LOCAL", null);
+        }
+    }
 
     public record OrgDto(
             String id,

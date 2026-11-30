@@ -64,6 +64,16 @@ public class DataInitializer implements CommandLineRunner {
             String defaultOrgName = "Veltrix Technologies";
 
             userRepository.save(new User(
+                    "usr_gustavo_admin",
+                    "Gustavo Gonzalez",
+                    "gustavoadolfogonzalezagudelo@gmail.com",
+                    passwordEncoder.encode("admin"),
+                    "admin",
+                    defaultOrgId,
+                    defaultOrgName
+            ));
+
+            userRepository.save(new User(
                     "usr_admin_default",
                     "Administrador Veltrix",
                     "admin@veltrix.demo",
