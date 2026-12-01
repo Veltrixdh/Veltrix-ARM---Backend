@@ -106,7 +106,26 @@ public class KnowledgeMeetingController {
     @GetMapping("/automations")
     public ResponseEntity<?> listAutomations(@PathVariable String organizationId) {
         tenantSecurity.requireOrgAccess(organizationId, "automation", "automation:read");
-        return ResponseEntity.ok(Map.of("automations", Collections.emptyList(), "approvals", Collections.emptyList(), "runs", Collections.emptyList()));
+        Map<String, Object> catalog = Map.of(
+                "events", List.of(
+                        Map.of("event", "lead.created", "label", "Nuevo lead creado", "fields", List.of("score", "source", "company")),
+                        Map.of("event", "opportunity.won", "label", "Oportunidad ganada", "fields", List.of("value", "clientName")),
+                        Map.of("event", "invoice.overdue", "label", "Factura vencida", "fields", List.of("amount", "clientName")),
+                        Map.of("event", "task.overdue", "label", "Tarea vencida", "fields", List.of("priority", "projectId")),
+                        Map.of("event", "schedule", "label", "Programación periódica", "fields", List.of())
+                ),
+                "actions", List.of(
+                        Map.of("pattern", "crear actividad de seguimiento", "label", "Registrar actividad comercial"),
+                        Map.of("pattern", "crear tarea de proyecto", "label", "Crear tarea en proyecto activo"),
+                        Map.of("pattern", "notificar responsable", "label", "Enviar alerta interna al responsable")
+                )
+        );
+        return ResponseEntity.ok(Map.of(
+                "automations", Collections.emptyList(),
+                "approvals", Collections.emptyList(),
+                "runs", Collections.emptyList(),
+                "catalog", catalog
+        ));
     }
 
     @GetMapping("/integrations")
