@@ -1,110 +1,67 @@
 package com.veltrix.suite.controller;
 
-import com.veltrix.suite.model.AgentEntity;
-import com.veltrix.suite.model.AuditLog;
-import com.veltrix.suite.model.FinanceRecord;
-import com.veltrix.suite.model.Opportunity;
-import com.veltrix.suite.repository.*;
+import com.veltrix.suite.dto.DashboardAndReportDtos.*;
+import com.veltrix.suite.service.DashboardService;
+import jakarta.validation.Valid;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
-import java.math.BigDecimal;
-import java.time.LocalDateTime;
-import java.util.*;
+import java.util.Map;
 
 @RestController
-@RequestMapping({"/organizations/{organizationId}/dashboard", "/api/organizations/{organizationId}/dashboard"})
+@RequestMapping({"/organizations/{organizationId}", "/api/organizations/{organizationId}"})
 public class DashboardController {
 
-    private final FinanceRecordRepository financeRepository;
-    private final AgentRepository agentRepository;
-    private final OpportunityRepository opportunityRepository;
-    private final AuditLogRepository auditLogRepository;
+    private final DashboardService dashboardService;
 
-    public DashboardController(
-            FinanceRecordRepository financeRepository,
-            AgentRepository agentRepository,
-            OpportunityRepository opportunityRepository,
-            AuditLogRepository auditLogRepository) {
-        this.financeRepository = financeRepository;
-        this.agentRepository = agentRepository;
-        this.opportunityRepository = opportunityRepository;
-        this.auditLogRepository = auditLogRepository;
+    public DashboardController(DashboardService dashboardService) {
+        this.dashboardService = dashboardService;
     }
 
-    @GetMapping
+    @GetMapping("/dashboard")
     public ResponseEntity<Map<String, Object>> getSummary(
             @PathVariable String organizationId,
             @RequestParam(defaultValue = "30d") String period) {
+        return ResponseEntity.ok(dashboardService.getSummary(organizationId, period));
+    }
 
-        List<FinanceRecord> records = financeRepository.findByOrganizationId(organizationId);
-        BigDecimal totalRevenue = records.stream()
-                .filter(r -> "incomes".equalsIgnoreCase(r.getType()) && "confirmed".equalsIgnoreCase(r.getStatus()))
-                .map(FinanceRecord::getAmount)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    @PostMapping("/dashboard/actions")
+    public ResponseEntity<OperationalActionResponse> createAction(
+            @PathVariable String organizationId,
+            @Valid @RequestBody OperationalActionCreateRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(dashboardService.createAction(organizationId, request));
+    }
 
-        List<AgentEntity> agents = agentRepository.findByOrganizationId(organizationId);
-        long activeAgentsCount = agents.stream()
-                .filter(a -> "active".equalsIgnoreCase(a.getStatus()))
-                .count();
+    @PatchMapping("/dashboard/actions/{actionId}/resolve")
+    public ResponseEntity<OperationalActionResponse> resolveAction(
+            @PathVariable String organizationId,
+            @PathVariable String actionId) {
+        return ResponseEntity.ok(dashboardService.resolveAction(organizationId, actionId));
+    }
 
-        List<Opportunity> opportunities = opportunityRepository.findByOrganizationId(organizationId);
-        BigDecimal pipelineValue = opportunities.stream()
-                .map(Opportunity::getValue)
-                .filter(Objects::nonNull)
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    @PostMapping("/scenarios")
+    public ResponseEntity<ScenarioResponse> simulateScenario(
+            @PathVariable String organizationId,
+            @Valid @RequestBody ScenarioRequest request) {
+        return ResponseEntity.ok(dashboardService.simulateScenario(organizationId, request));
+    }
 
-        List<AuditLog> recentLogs = auditLogRepository.findByOrganizationIdOrderByTimestampDesc(organizationId);
-        List<Map<String, Object>> activityList = new ArrayList<>();
-        for (AuditLog log : recentLogs) {
-            activityList.add(Map.of(
-                    "id", log.getId(),
-                    "title", log.getAction() + " - " + log.getActorEmail(),
-                    "occurredAt", log.getTimestamp().toString(),
-                    "status", "completed"
-            ));
-        }
-        if (activityList.isEmpty()) {
-            activityList.add(Map.of(
-                    "id", "act_init",
-                    "title", "Veltrix Suite conectado a Spring Boot backend",
-                    "occurredAt", LocalDateTime.now().toString(),
-                    "status", "completed"
-            ));
-        }
+    @GetMapping("/health")
+    public ResponseEntity<Map<String, Object>> getHealthIndex(@PathVariable String organizationId) {
+        return ResponseEntity.ok(dashboardService.getHealthIndex(organizationId));
+    }
 
-        List<Map<String, String>> attentionItems = List.of(
-                Map.of(
-                        "id", "att_1",
-                        "type", "decision",
-                        "title", "Revisión de aprobación para Agente Financiero",
-                        "impact", "Flujo de caja optimizado",
-                        "priority", "high"
-                ),
-                Map.of(
-                        "id", "att_2",
-                        "type", "pipeline",
-                        "title", "Renovación contractual Atlas Labs en etapa de negociación",
-                        "impact", "$18.5M COP",
-                        "priority", "medium"
-                )
-        );
-
-        Map<String, Object> metrics = Map.of(
-                "revenue", Map.of("value", totalRevenue, "delta", 14.8, "source", "confirmed"),
-                "activeAgents", Map.of("value", activeAgentsCount > 0 ? activeAgentsCount : 6, "delta", 2.0, "source", "autonomous"),
-                "pipeline", Map.of("value", pipelineValue, "delta", 22.4, "source", "weighted"),
-                "operationalHealth", Map.of("value", 99.2, "delta", 0.5, "source", "system")
-        );
-
-        Map<String, Object> response = new HashMap<>();
-        response.put("organizationId", organizationId);
-        response.put("period", period);
-        response.put("updatedAt", LocalDateTime.now().toString());
-        response.put("metrics", metrics);
-        response.put("attention", attentionItems);
-        response.put("activity", activityList);
-
-        return ResponseEntity.ok(response);
+    @GetMapping("/impact")
+    public ResponseEntity<Map<String, Object>> getImpactMap(
+            @PathVariable String organizationId,
+            @RequestParam String id,
+            @RequestParam(required = false) String label) {
+        return ResponseEntity.ok(Map.of(
+                "organizationId", organizationId,
+                "id", id,
+                "label", label != null ? label : id,
+                "summary", dashboardService.getHealthIndex(organizationId)
+        ));
     }
 }

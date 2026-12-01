@@ -21,13 +21,17 @@ public class JwtUtils {
     private final long expirationMs;
 
     public JwtUtils(
-            @Value("${jwt.secret:veltrixSuperSecretKeyForJwtAuthenticationVeltrixCorpSecure2026SecureKey}") String secret,
+            @Value("${jwt.secret}") String secret,
             @Value("${jwt.expiration-ms:86400000}") long expirationMs) {
         this.key = Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
         this.expirationMs = expirationMs;
     }
 
     public String generateToken(UserDetails userDetails, String userId, String organizationId) {
+        return generateToken(userDetails, userId, organizationId, UUID.randomUUID().toString());
+    }
+
+    public String generateToken(UserDetails userDetails, String userId, String organizationId, String tokenId) {
         Map<String, Object> claims = new HashMap<>();
         List<String> roles = userDetails.getAuthorities().stream()
                 .map(GrantedAuthority::getAuthority)
@@ -40,6 +44,7 @@ public class JwtUtils {
         Date expiryDate = new Date(now.getTime() + expirationMs);
 
         return Jwts.builder()
+                .id(tokenId)
                 .subject(userDetails.getUsername())
                 .claims(claims)
                 .issuedAt(now)
@@ -48,18 +53,16 @@ public class JwtUtils {
                 .compact();
     }
 
+    public long getExpirationMs() {
+        return expirationMs;
+    }
+
     public String getUsernameFromToken(String token) {
         return getClaims(token).getSubject();
     }
 
-    @SuppressWarnings("unchecked")
-    public List<String> getRolesFromToken(String token) {
-        Claims claims = getClaims(token);
-        Object rolesObj = claims.get("roles");
-        if (rolesObj instanceof List<?>) {
-            return (List<String>) rolesObj;
-        }
-        return Collections.emptyList();
+    public String getTokenIdFromToken(String token) {
+        return getClaims(token).getId();
     }
 
     public String getUserIdFromToken(String token) {
@@ -73,7 +76,7 @@ public class JwtUtils {
     public boolean validateToken(String token) {
         try {
             Claims claims = getClaims(token);
-            return !claims.getExpiration().before(new Date());
+            return claims.getExpiration() != null && !claims.getExpiration().before(new Date());
         } catch (JwtException | IllegalArgumentException e) {
             return false;
         }

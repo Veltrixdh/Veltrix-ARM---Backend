@@ -1,0 +1,12 @@
+package com.veltrix.suite.repository;
+
+import com.veltrix.suite.model.OrgPlanHistory;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.stereotype.Repository;
+
+import java.util.List;
+
+@Repository
+public interface OrgPlanHistoryRepository extends JpaRepository<OrgPlanHistory, String> {
+    List<OrgPlanHistory> findByOrganizationIdOrderByCreadoEnDesc(String organizationId);
+}

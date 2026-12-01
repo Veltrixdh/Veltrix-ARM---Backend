@@ -1,343 +1,203 @@
 package com.veltrix.suite.controller;
 
 import com.veltrix.suite.dto.AuthDtos.*;
-import com.veltrix.suite.model.User;
-import com.veltrix.suite.repository.UserRepository;
-import com.veltrix.suite.security.JwtUtils;
+import com.veltrix.suite.service.AuthService;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.authentication.AuthenticationManager;
-import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.core.userdetails.UserDetails;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.bind.annotation.*;
 
-import java.time.LocalDateTime;
-import java.util.*;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping({"/auth", "/api/auth"})
 public class AuthController {
 
-    private final AuthenticationManager authenticationManager;
-    private final UserRepository userRepository;
-    private final PasswordEncoder passwordEncoder;
-    private final JwtUtils jwtUtils;
-
-    // ── Brute-force protection (Inspirado en arquitectura Mercatto) ───
-    private static final int MAX_INTENTOS = 5;
-    private static final long BLOQUEO_MS = 15 * 60 * 1000L;
-    private final Map<String, java.util.concurrent.atomic.AtomicInteger> intentos = new java.util.concurrent.ConcurrentHashMap<>();
-    private final Map<String, Long> bloqueadoHasta = new java.util.concurrent.ConcurrentHashMap<>();
-
-    private boolean estaBloqueado(String email) {
-        Long hasta = bloqueadoHasta.get(email);
-        if (hasta == null) return false;
-        if (System.currentTimeMillis() < hasta) return true;
-        bloqueadoHasta.remove(email);
-        intentos.remove(email);
-        return false;
-    }
-
-    private void registrarIntento(String email, boolean exitoso) {
-        if (exitoso) {
-            intentos.remove(email);
-            bloqueadoHasta.remove(email);
-            return;
-        }
-        java.util.concurrent.atomic.AtomicInteger n = intentos.computeIfAbsent(email, k -> new java.util.concurrent.atomic.AtomicInteger(0));
-        if (n.incrementAndGet() >= MAX_INTENTOS) {
-            bloqueadoHasta.put(email, System.currentTimeMillis() + BLOQUEO_MS);
-        }
-    }
-
-    private static final List<String> DEFAULT_MODULES = Arrays.asList(
-            "agents", "crm", "finance", "projects", "automation",
-            "knowledge", "reports", "integrations", "security"
-    );
+    private final AuthService authService;
+    private final boolean secureCookie;
 
     public AuthController(
-            AuthenticationManager authenticationManager,
-            UserRepository userRepository,
-            PasswordEncoder passwordEncoder,
-            JwtUtils jwtUtils) {
-        this.authenticationManager = authenticationManager;
-        this.userRepository = userRepository;
-        this.passwordEncoder = passwordEncoder;
-        this.jwtUtils = jwtUtils;
-    }
-
-    @PostMapping("/login")
-    public ResponseEntity<?> login(@RequestBody LoginRequest request) {
-        if (request.email() == null || request.email().isBlank()) {
-            return ResponseEntity.badRequest().body(Map.of(
-                    "field", "email",
-                    "code", "EMPTY_EMAIL",
-                    "message", "El correo electrónico es obligatorio.",
-                    "details", Map.of("fields", List.of(Map.of("field", "email", "message", "El correo es obligatorio.")))
-            ));
-        }
-
-        if (request.password() == null || request.password().isBlank()) {
-            return ResponseEntity.badRequest().body(Map.of(
-                    "field", "password",
-                    "code", "EMPTY_PASSWORD",
-                    "message", "La contraseña es obligatoria.",
-                    "details", Map.of("fields", List.of(Map.of("field", "password", "message", "La contraseña es obligatoria.")))
-            ));
-        }
-
-        String email = request.email().trim().toLowerCase();
-
-        // 0. Protección contra fuerza bruta (Mercatto logic)
-        if (estaBloqueado(email)) {
-            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body(Map.of(
-                    "field", "password",
-                    "code", "TOO_MANY_ATTEMPTS",
-                    "message", "Demasiados intentos fallidos. Tu cuenta ha sido bloqueada temporalmente por 15 minutos por seguridad.",
-                    "details", Map.of("fields", List.of(Map.of("field", "password", "message", "Cuenta bloqueada temporalmente por seguridad.")))
-            ));
-        }
-
-        // 1. Validar si la cuenta existe
-        Optional<User> userOpt = userRepository.findByEmailIgnoreCase(email);
-        if (userOpt.isEmpty()) {
-            registrarIntento(email, false);
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of(
-                    "field", "email",
-                    "code", "ACCOUNT_NOT_FOUND",
-                    "message", "No existe una cuenta registrada con este correo electrónico.",
-                    "details", Map.of("fields", List.of(Map.of("field", "email", "message", "No existe una cuenta registrada con este correo.")))
-            ));
-        }
-
-        User user = userOpt.get();
-
-        // 2. Validar si la cuenta está activa (estilo Mercatto)
-        if (!user.isActivo()) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
-                    "field", "email",
-                    "code", "ACCOUNT_DISABLED",
-                    "message", "Tu cuenta se encuentra inactiva o suspendida. Por favor contacta al administrador.",
-                    "details", Map.of("fields", List.of(Map.of("field", "email", "message", "Cuenta inactiva.")))
-            ));
-        }
-
-        // 3. Validar contraseña
-        if (!passwordEncoder.matches(request.password(), user.getPassword())) {
-            registrarIntento(email, false);
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of(
-                    "field", "password",
-                    "code", "INVALID_PASSWORD",
-                    "message", "La contraseña ingresada es incorrecta. Verifica tus datos o restablece tu clave.",
-                    "details", Map.of("fields", List.of(Map.of("field", "password", "message", "La contraseña ingresada es incorrecta.")))
-            ));
-        }
-
-        try {
-            Authentication authentication = authenticationManager.authenticate(
-                    new UsernamePasswordAuthenticationToken(email, request.password())
-            );
-
-            SecurityContextHolder.getContext().setAuthentication(authentication);
-            UserDetails userDetails = (UserDetails) authentication.getPrincipal();
-            String token = jwtUtils.generateToken(userDetails, user.getId(), user.getOrganizacionId());
-
-            // Registro exitoso: reset de intentos y actualización de último login
-            registrarIntento(email, true);
-            user.setUltimoLogin(LocalDateTime.now());
-            userRepository.save(user);
-
-            return ResponseEntity.ok(buildAuthResponse(user, token));
-        } catch (Exception e) {
-            registrarIntento(email, false);
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of(
-                    "field", "password",
-                    "code", "INVALID_CREDENTIALS",
-                    "message", "Error al validar credenciales en el sistema de seguridad.",
-                    "details", Map.of("fields", List.of(Map.of("field", "password", "message", "Error de autenticación.")))
-            ));
-        }
+            AuthService authService,
+            @Value("${veltrix.environment:dev}") String environment) {
+        this.authService = authService;
+        this.secureCookie = "prod".equalsIgnoreCase(environment);
     }
 
     @PostMapping("/register")
-    public ResponseEntity<?> register(@RequestBody RegisterRequest request) {
-        if (request.name() == null || request.name().trim().length() < 2) {
-            return ResponseEntity.badRequest().body(Map.of(
-                    "field", "name",
-                    "code", "INVALID_NAME",
-                    "message", "Ingresa tu nombre completo (mínimo 2 caracteres).",
-                    "details", Map.of("fields", List.of(Map.of("field", "name", "message", "Nombre obligatorio.")))
-            ));
+    public ResponseEntity<Map<String, Object>> register(
+            @RequestBody RegisterRequest request,
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse) {
+        Map<String, Object> result = authService.register(request, httpRequest);
+        if (result.get("session") instanceof AuthResponseDto session && session.token() != null) {
+            setSessionCookie(httpResponse, session.token());
         }
-
-        if (request.email() == null || !request.email().contains("@") || !request.email().contains(".")) {
-            return ResponseEntity.badRequest().body(Map.of(
-                    "field", "email",
-                    "code", "INVALID_EMAIL",
-                    "message", "Ingresa un correo electrónico corporativo válido.",
-                    "details", Map.of("fields", List.of(Map.of("field", "email", "message", "Correo inválido.")))
-            ));
-        }
-
-        String email = request.email().trim().toLowerCase();
-        if (userRepository.existsByEmailIgnoreCase(email)) {
-            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of(
-                    "field", "email",
-                    "code", "ACCOUNT_ALREADY_EXISTS",
-                    "message", "Esta cuenta de correo ya se encuentra registrada. Inicia sesión o recupera tu contraseña.",
-                    "details", Map.of("fields", List.of(Map.of("field", "email", "message", "Esta cuenta ya se encuentra registrada.")))
-            ));
-        }
-
-        if (request.password() == null || request.password().length() < 8) {
-            return ResponseEntity.badRequest().body(Map.of(
-                    "field", "password",
-                    "code", "WEAK_PASSWORD",
-                    "message", "La contraseña debe tener al menos 8 caracteres.",
-                    "details", Map.of("fields", List.of(Map.of("field", "password", "message", "Mínimo 8 caracteres requeridos.")))
-            ));
-        }
-
-        String orgId = "org_" + UUID.randomUUID().toString().substring(0, 8);
-        String orgName = request.organizationName() != null && !request.organizationName().isBlank()
-                ? request.organizationName().trim()
-                : request.name().trim() + " Workspace";
-
-        User newUser = new User(
-                "usr_" + UUID.randomUUID().toString().substring(0, 8),
-                request.name().trim(),
-                email,
-                passwordEncoder.encode(request.password()),
-                "admin",
-                orgId,
-                orgName
-        );
-        userRepository.save(newUser);
-
-        UserDetails userDetails = new org.springframework.security.core.userdetails.User(
-                newUser.getEmail(),
-                newUser.getPassword(),
-                Collections.singletonList(() -> "ROLE_ADMIN")
-        );
-
-        String token = jwtUtils.generateToken(userDetails, newUser.getId(), newUser.getOrganizacionId());
-
-        return ResponseEntity.status(HttpStatus.CREATED).body(Map.of(
-                "message", "Usuario registrado exitosamente",
-                "session", buildAuthResponse(newUser, token)
-        ));
+        return ResponseEntity.status(HttpStatus.CREATED).body(result);
     }
 
-    @GetMapping("/me")
-    public ResponseEntity<?> getCurrentUser(Authentication authentication) {
-        if (authentication == null || !authentication.isAuthenticated()) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+    @PostMapping("/verify")
+    public ResponseEntity<Map<String, Object>> verifyEmail(
+            @RequestBody Map<String, String> body,
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse) {
+        Map<String, Object> result = authService.verifyEmail(body.get("token"), httpRequest);
+        if (result.get("token") instanceof String token) {
+            setSessionCookie(httpResponse, token);
         }
-
-        String email = authentication.getName();
-        return userRepository.findByEmailIgnoreCase(email)
-                .map(user -> {
-                    String token = jwtUtils.generateToken(
-                            (UserDetails) authentication.getPrincipal(),
-                            user.getId(),
-                            user.getOrganizacionId()
-                    );
-                    return ResponseEntity.ok(buildAuthResponse(user, token));
-                })
-                .orElse(ResponseEntity.status(HttpStatus.UNAUTHORIZED).build());
+        return ResponseEntity.ok(result);
     }
 
-    @PostMapping("/logout")
-    public ResponseEntity<?> logout() {
-        SecurityContextHolder.clearContext();
-        return ResponseEntity.ok(Map.of("message", "Sesión finalizada exitosamente"));
+    @PostMapping("/verify/resend")
+    public ResponseEntity<Map<String, String>> resendVerification(@RequestBody Map<String, String> body) {
+        return ResponseEntity.ok(authService.resendVerification(body.get("email")));
     }
 
-    @GetMapping("/mfa")
-    public ResponseEntity<?> getMfaStatus() {
-        return ResponseEntity.ok(new MfaStatusDto(false, null));
-    }
-
-    @PostMapping("/mfa/verify")
-    public ResponseEntity<?> verifyMfa(@RequestBody Map<String, String> body) {
-        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-        if (authentication == null) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
+    @PostMapping("/login")
+    public ResponseEntity<?> login(
+            @RequestBody LoginRequest request,
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse) {
+        Object result = authService.login(request, httpRequest);
+        if (result instanceof AuthResponseDto session && session.token() != null) {
+            setSessionCookie(httpResponse, session.token());
         }
-        return getCurrentUser(authentication);
+        return ResponseEntity.ok(result);
     }
 
     @PostMapping("/google")
-    public ResponseEntity<?> googleLogin(@RequestBody Map<String, Object> body) {
-        // OAuth google login estructurado como en Mercatto
-        String email = body.get("email") != null ? body.get("email").toString().toLowerCase().trim() : "usuario.google@empresa.com";
-        String name = body.get("name") != null ? body.get("name").toString() : "Usuario Google";
-        String picture = body.get("picture") != null ? body.get("picture").toString() : (body.get("avatar") != null ? body.get("avatar").toString() : null);
-        String googleId = body.get("googleId") != null ? body.get("googleId").toString() : (body.get("sub") != null ? body.get("sub").toString() : null);
-
-        User user = userRepository.findByEmailIgnoreCase(email).orElseGet(() -> {
-            User newUser = new User(
-                    "usr_google_" + UUID.randomUUID().toString().substring(0, 8),
-                    name,
-                    email,
-                    passwordEncoder.encode(UUID.randomUUID().toString()),
-                    "admin",
-                    "org_google_" + UUID.randomUUID().toString().substring(0, 8),
-                    name + " Workspace"
-            );
-            newUser.setProveedor("GOOGLE");
-            newUser.setEmailVerificado(true);
-            newUser.setActivo(true);
-            return userRepository.save(newUser);
-        });
-
-        if (picture != null) user.setFotoPerfil(picture);
-        if (googleId != null) user.setGoogleId(googleId);
-        user.setUltimoLogin(LocalDateTime.now());
-        final User finalUser = userRepository.save(user);
-
-        UserDetails userDetails = new org.springframework.security.core.userdetails.User(
-                finalUser.getEmail(),
-                finalUser.getPassword(),
-                Collections.singletonList(() -> "ROLE_" + finalUser.getRol().toUpperCase())
-        );
-
-        String token = jwtUtils.generateToken(userDetails, finalUser.getId(), finalUser.getOrganizacionId());
-        return ResponseEntity.ok(buildAuthResponse(finalUser, token));
+    public ResponseEntity<AuthResponseDto> googleLogin(
+            @RequestBody Map<String, Object> body,
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse) {
+        AuthResponseDto session = authService.googleLogin(body, httpRequest);
+        if (session.token() != null) {
+            setSessionCookie(httpResponse, session.token());
+        }
+        return ResponseEntity.ok(session);
     }
 
-    private AuthResponseDto buildAuthResponse(User user, String token) {
-        OrgDto org = new OrgDto(
-                user.getOrganizacionId() != null ? user.getOrganizacionId() : "org_veltrix_corp",
-                user.getOrganizacionNombre() != null ? user.getOrganizacionNombre() : "Veltrix Technologies",
-                DEFAULT_MODULES,
-                "enterprise"
-        );
+    @GetMapping("/me")
+    public ResponseEntity<AuthResponseDto> getCurrentUser() {
+        return ResponseEntity.ok(authService.getCurrentSession());
+    }
 
-        UserDto userDto = new UserDto(
-                user.getId(),
-                user.getNombre(),
-                user.getEmail(),
-                user.getRol(),
-                "admin".equalsIgnoreCase(user.getRol()),
-                org,
-                user.isMfaEnabled(),
-                user.isActivo(),
-                user.isEmailVerificado(),
-                user.getFotoPerfil(),
-                user.getTelefono(),
-                user.getProveedor(),
-                user.getUltimoLogin()
-        );
+    @PostMapping("/logout")
+    public ResponseEntity<Map<String, String>> logout(HttpServletRequest httpRequest, HttpServletResponse httpResponse) {
+        authService.logout(httpRequest);
+        SecurityContextHolder.clearContext();
+        clearSessionCookie(httpResponse);
+        return ResponseEntity.ok(Map.of("message", "Sesión finalizada exitosamente"));
+    }
 
-        return new AuthResponseDto(
-                userDto,
-                Collections.singletonList("all"),
-                false,
-                token
-        );
+    @PostMapping("/recovery/request")
+    public ResponseEntity<Map<String, String>> requestRecovery(@RequestBody Map<String, String> body) {
+        return ResponseEntity.ok(authService.requestPasswordRecovery(body.get("email")));
+    }
+
+    @PostMapping("/recovery/confirm")
+    public ResponseEntity<Map<String, String>> confirmRecovery(@RequestBody Map<String, String> body) {
+        return ResponseEntity.ok(authService.confirmPasswordRecovery(body.get("token"), body.get("password")));
+    }
+
+    @GetMapping("/mfa")
+    public ResponseEntity<MfaStatusDto> getMfaStatus() {
+        return ResponseEntity.ok(authService.getMfaStatus());
+    }
+
+    @PostMapping("/mfa/setup")
+    public ResponseEntity<Map<String, String>> startMfaSetup() {
+        return ResponseEntity.ok(authService.startMfaSetup());
+    }
+
+    @PostMapping("/mfa/enable")
+    public ResponseEntity<Map<String, Object>> enableMfa(@RequestBody Map<String, String> body) {
+        return ResponseEntity.ok(authService.enableMfa(body.get("code")));
+    }
+
+    @PostMapping("/mfa/verify")
+    public ResponseEntity<AuthResponseDto> verifyMfa(
+            @RequestBody Map<String, String> body,
+            HttpServletRequest httpRequest,
+            HttpServletResponse httpResponse) {
+        AuthResponseDto session = authService.verifyMfaChallenge(body.get("challenge"), body.get("code"), httpRequest);
+        if (session.token() != null) {
+            setSessionCookie(httpResponse, session.token());
+        }
+        return ResponseEntity.ok(session);
+    }
+
+    @PostMapping("/mfa/backup-codes")
+    public ResponseEntity<Map<String, Object>> regenerateBackupCodes(@RequestBody Map<String, String> body) {
+        return ResponseEntity.ok(authService.regenerateBackupCodes(body.get("code")));
+    }
+
+    @PostMapping("/mfa/disable")
+    public ResponseEntity<Void> disableMfa(@RequestBody Map<String, String> body) {
+        authService.disableMfa(body.get("password"), body.get("code"));
+        return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/sessions")
+    public ResponseEntity<Map<String, List<AccountSessionDto>>> listSessions(HttpServletRequest httpRequest) {
+        return ResponseEntity.ok(Map.of("sessions", authService.listOwnSessions(httpRequest)));
+    }
+
+    @DeleteMapping("/sessions/{id}")
+    public ResponseEntity<Void> revokeSession(@PathVariable String id) {
+        authService.revokeOwnSession(id);
+        return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/sessions/revoke-others")
+    public ResponseEntity<Map<String, Integer>> revokeOtherSessions(HttpServletRequest httpRequest) {
+        return ResponseEntity.ok(authService.revokeOtherSessions(httpRequest));
+    }
+
+    @PostMapping("/password")
+    public ResponseEntity<Map<String, Integer>> changePassword(
+            @RequestBody Map<String, String> body,
+            HttpServletRequest httpRequest) {
+        return ResponseEntity.ok(authService.changePassword(
+                body.get("currentPassword"),
+                body.get("newPassword"),
+                httpRequest
+        ));
+    }
+
+    @PostMapping("/account/delete")
+    public ResponseEntity<Void> deleteAccount(@RequestBody Map<String, String> body, HttpServletResponse httpResponse) {
+        authService.deleteOwnAccount(body.get("password"));
+        SecurityContextHolder.clearContext();
+        clearSessionCookie(httpResponse);
+        return ResponseEntity.noContent().build();
+    }
+
+    private void setSessionCookie(HttpServletResponse response, String token) {
+        ResponseCookie cookie = ResponseCookie.from("veltrix_session", token)
+                .httpOnly(true)
+                .secure(secureCookie)
+                .path("/")
+                .sameSite("Lax")
+                .maxAge(Duration.ofHours(24))
+                .build();
+        response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+    }
+
+    private void clearSessionCookie(HttpServletResponse response) {
+        ResponseCookie cookie = ResponseCookie.from("veltrix_session", "")
+                .httpOnly(true)
+                .secure(secureCookie)
+                .path("/")
+                .sameSite("Lax")
+                .maxAge(0)
+                .build();
+        response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
     }
 }

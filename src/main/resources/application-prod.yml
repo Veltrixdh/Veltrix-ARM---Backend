@@ -1,0 +1,31 @@
+# Perfil endurecido para producción / Supabase PostgreSQL (SEC-02, OPS-02, OPS-03)
+spring:
+  datasource:
+    url: ${SPRING_DATASOURCE_URL}
+    driver-class-name: org.postgresql.Driver
+    username: ${SPRING_DATASOURCE_USERNAME}
+    password: ${SPRING_DATASOURCE_PASSWORD}
+    hikari:
+      maximum-pool-size: ${DB_POOL_MAX:10}
+      connection-timeout: 15000
+      # Compatible con Supabase PgBouncer en modo transaction
+      data-source-properties:
+        prepareThreshold: ${DB_PREPARE_THRESHOLD:0}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+  h2:
+    console:
+      enabled: false
+
+veltrix:
+  environment: prod
+  seed-demo: false
+  require-email-verification: true
+  mfa-required-for-admins: ${MFA_REQUIRED:true}
+
+cors:
+  allowed-origins: ${CORS_ALLOWED_ORIGINS:https://veltrix-arm-ten.vercel.app}

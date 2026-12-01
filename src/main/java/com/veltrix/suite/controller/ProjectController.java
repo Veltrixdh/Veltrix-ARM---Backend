@@ -1,108 +1,114 @@
 package com.veltrix.suite.controller;
 
-import com.veltrix.suite.model.Project;
-import com.veltrix.suite.repository.ProjectRepository;
+import com.veltrix.suite.dto.ProjectDtos.*;
+import com.veltrix.suite.service.ProjectService;
+import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
-import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
 
 @RestController
-@RequestMapping({"/organizations/{organizationId}/projects", "/api/organizations/{organizationId}/projects"})
+@RequestMapping({"/organizations/{organizationId}", "/api/organizations/{organizationId}"})
 public class ProjectController {
 
-    private final ProjectRepository projectRepository;
+    private final ProjectService projectService;
 
-    public ProjectController(ProjectRepository projectRepository) {
-        this.projectRepository = projectRepository;
+    public ProjectController(ProjectService projectService) {
+        this.projectService = projectService;
     }
 
-    @GetMapping
+    @GetMapping("/projects")
     public ResponseEntity<Map<String, Object>> listProjects(
             @PathVariable String organizationId,
             @RequestParam(defaultValue = "50") int limit,
+            @RequestParam(defaultValue = "0") int offset,
             @RequestParam(required = false) String q) {
-
-        List<Project> projects = projectRepository.findByOrganizationId(organizationId);
-        if (q != null && !q.isBlank()) {
-            String query = q.toLowerCase();
-            projects = projects.stream()
-                    .filter(p -> p.getName().toLowerCase().contains(query) || p.getClientName().toLowerCase().contains(query))
-                    .toList();
-        }
-
-        List<Map<String, Object>> team = List.of(
-                Map.of("id", "team_1", "name", "Carlos Mendoza", "availability", 85, "activeTasks", 3),
-                Map.of("id", "team_2", "name", "Ana Torres", "availability", 90, "activeTasks", 2),
-                Map.of("id", "team_3", "name", "Laura Díaz", "availability", 70, "activeTasks", 4)
-        );
-
-        Map<String, Object> page = Map.of(
-                "total", projects.size(),
-                "hasMore", false
-        );
-
-        return ResponseEntity.ok(Map.of(
-                "projects", projects,
-                "page", page,
-                "team", team
-        ));
+        return ResponseEntity.ok(projectService.listProjectsAndTeam(organizationId, limit, offset, q));
     }
 
-    @PostMapping("/from-opportunity")
-    public ResponseEntity<?> createFromOpportunity(
+    @PostMapping("/projects")
+    public ResponseEntity<ProjectResponse> createProject(
             @PathVariable String organizationId,
-            @RequestBody Map<String, Object> body) {
-        String oppId = (String) body.get("opportunityId");
-        String id = "prj_" + UUID.randomUUID().toString().substring(0, 8);
-        Project project = new Project(id, organizationId, "Proyecto " + (oppId != null ? oppId : "Oportunidad"), "Cliente Corporativo", "Equipo Asignado", 10, "active", LocalDate.now().plusMonths(2));
-        projectRepository.save(project);
-        return ResponseEntity.status(HttpStatus.CREATED).body(project);
+            @Valid @RequestBody ProjectCreateRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(projectService.createProject(organizationId, request));
     }
 
-    @PostMapping
-    public ResponseEntity<?> createProject(
+    @PostMapping("/projects/from-opportunity")
+    public ResponseEntity<Map<String, Object>> createFromOpportunity(
             @PathVariable String organizationId,
-            @RequestBody Map<String, Object> body) {
-
-        String id = "prj_" + UUID.randomUUID().toString().substring(0, 8);
-        String name = (String) body.getOrDefault("name", "Nuevo Proyecto");
-        String clientName = (String) body.getOrDefault("clientName", "Cliente");
-        String responsible = (String) body.getOrDefault("responsible", "Equipo Veltrix");
-        int progress = Integer.parseInt(body.getOrDefault("progress", 0).toString());
-        String status = (String) body.getOrDefault("status", "active");
-        LocalDate dueDate = body.get("dueDate") != null
-                ? LocalDate.parse((String) body.get("dueDate"))
-                : LocalDate.now().plusMonths(1);
-
-        Project project = new Project(id, organizationId, name, clientName, responsible, progress, status, dueDate);
-        projectRepository.save(project);
-        return ResponseEntity.status(HttpStatus.CREATED).body(project);
+            @RequestBody Map<String, String> body) {
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(projectService.createFromOpportunity(organizationId, body.get("opportunityId")));
     }
 
-    @PutMapping("/{id}")
-    public ResponseEntity<?> updateProject(
+    @RequestMapping(value = "/projects/{id}", method = {RequestMethod.PUT, RequestMethod.PATCH})
+    public ResponseEntity<ProjectResponse> updateProject(
+            @PathVariable String organizationId,
             @PathVariable String id,
-            @RequestBody Map<String, Object> body) {
-
-        return projectRepository.findById(id).map(p -> {
-            if (body.get("name") != null) p.setName((String) body.get("name"));
-            if (body.get("clientName") != null) p.setClientName((String) body.get("clientName"));
-            if (body.get("status") != null) p.setStatus((String) body.get("status"));
-            if (body.get("progress") != null) p.setProgress(Integer.parseInt(body.get("progress").toString()));
-            if (body.get("dueDate") != null) p.setDueDate(LocalDate.parse((String) body.get("dueDate")));
-            projectRepository.save(p);
-            return ResponseEntity.ok(p);
-        }).orElse(ResponseEntity.notFound().build());
+            @Valid @RequestBody ProjectUpdateRequest request) {
+        return ResponseEntity.ok(projectService.updateProject(organizationId, id, request));
     }
 
-    @DeleteMapping("/{id}")
-    public ResponseEntity<?> deleteProject(@PathVariable String id) {
-        projectRepository.deleteById(id);
+    @DeleteMapping("/projects/{id}")
+    public ResponseEntity<Void> deleteProject(@PathVariable String organizationId, @PathVariable String id) {
+        projectService.deleteProject(organizationId, id);
         return ResponseEntity.noContent().build();
+    }
+
+    @GetMapping("/projects/{projectId}/tasks")
+    public ResponseEntity<Map<String, List<TaskResponse>>> listTasks(
+            @PathVariable String organizationId,
+            @PathVariable String projectId) {
+        return ResponseEntity.ok(Map.of("tasks", projectService.listTasks(organizationId, projectId)));
+    }
+
+    @PostMapping("/projects/{projectId}/tasks")
+    public ResponseEntity<TaskResponse> createTask(
+            @PathVariable String organizationId,
+            @PathVariable String projectId,
+            @Valid @RequestBody TaskCreateRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(projectService.createTask(organizationId, projectId, request));
+    }
+
+    @RequestMapping(value = "/projects/{projectId}/tasks/{taskId}", method = {RequestMethod.PATCH, RequestMethod.PUT})
+    public ResponseEntity<TaskResponse> updateTask(
+            @PathVariable String organizationId,
+            @PathVariable String projectId,
+            @PathVariable String taskId,
+            @Valid @RequestBody TaskUpdateRequest request) {
+        return ResponseEntity.ok(projectService.updateTask(organizationId, projectId, taskId, request));
+    }
+
+    @PostMapping("/projects/{projectId}/milestones")
+    public ResponseEntity<MilestoneResponse> createMilestone(
+            @PathVariable String organizationId,
+            @PathVariable String projectId,
+            @Valid @RequestBody MilestoneCreateRequest request) {
+        return ResponseEntity.status(HttpStatus.CREATED).body(projectService.createMilestone(organizationId, projectId, request));
+    }
+
+    @PostMapping("/projects/{projectId}/milestones/{milestoneId}/complete")
+    public ResponseEntity<MilestoneResponse> completeMilestone(
+            @PathVariable String organizationId,
+            @PathVariable String projectId,
+            @PathVariable String milestoneId,
+            @Valid @RequestBody MilestoneCompleteRequest request) {
+        return ResponseEntity.ok(projectService.completeMilestone(organizationId, projectId, milestoneId, request));
+    }
+
+    @GetMapping("/team/workload")
+    public ResponseEntity<Map<String, List<TeamMemberWorkloadResponse>>> getTeamWorkload(@PathVariable String organizationId) {
+        return ResponseEntity.ok(Map.of("team", projectService.getTeamWorkload(organizationId)));
+    }
+
+    @PutMapping("/team/{userId}/availability")
+    public ResponseEntity<TeamMemberWorkloadResponse> upsertAvailability(
+            @PathVariable String organizationId,
+            @PathVariable String userId,
+            @Valid @RequestBody AvailabilityUpsertRequest request) {
+        return ResponseEntity.ok(projectService.upsertAvailability(organizationId, userId, request));
     }
 }
