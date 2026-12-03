@@ -61,7 +61,7 @@ veltrix:
   data-encryption-key: ${DATA_ENCRYPTION_KEY:dev-only-veltrix-encryption-key-replace-in-prod-32b}
   data-encryption-key-previous: ${DATA_ENCRYPTION_KEY_PREVIOUS:}
   google:
-    client-id: ${GOOGLE_CLIENT_ID:}
+    client-id: ${GOOGLE_CLIENT_ID:218791054481-ccko5v5molkfh1hsav9rbrbtjjvq8sn0.apps.googleusercontent.com}
     tokeninfo-url: ${GOOGLE_TOKENINFO_URL:https://oauth2.googleapis.com/tokeninfo}
   legal:
     terms-version: ${TERMS_VERSION:2026-11-30-v2.0}
