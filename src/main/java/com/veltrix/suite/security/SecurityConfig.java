@@ -135,7 +135,19 @@ public class SecurityConfig {
                         "/health", "/api/health",
                         "/actuator/health", "/actuator/health/**",
                         "/legal/documents", "/api/legal/documents",
-                        "/invitations/*", "/api/invitations/*"
+                        "/invitations/*", "/api/invitations/*",
+                        "/api/v1/integrations/contract"
+                ).permitAll();
+                // Service-token and HMAC-verified machine endpoints (validated explicitly in service layer)
+                auth.requestMatchers(
+                        HttpMethod.POST,
+                        "/organizations/*/webhooks/inbound",
+                        "/api/organizations/*/webhooks/inbound",
+                        "/api/v1/integrations/events/inbox"
+                ).permitAll();
+                auth.requestMatchers(
+                        HttpMethod.GET,
+                        "/api/v1/integrations/events/outbox"
                 ).permitAll();
                 if (!"prod".equalsIgnoreCase(environment)) {
                     auth.requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll();
